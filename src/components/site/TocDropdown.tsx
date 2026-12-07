@@ -34,12 +34,16 @@ export function TocListItems({
   liClassName?: string;
   linkClassName?: string;
 }) {
-  // Kelas tautan aktif: linkClassName tanpa `text-muted`, supaya
-  // `text-gold-deep` tidak kalah di stylesheet (lihat komentar di atas).
-  const activeLinkClassName = `${linkClassName
-    .replace(/\btext-muted\b/g, "")
-    .replace(/\s+/g, " ")
-    .trim()} font-semibold text-gold-deep`;
+  // Kelas tautan aktif: linkClassName tanpa token `text-muted` persis
+  // (bukan awalan — `text-muted-*` hipotetis tidak ikut terbuang),
+  // supaya `text-gold-deep` tidak kalah di stylesheet (lihat komentar
+  // di atas). Disusun sebagai array lalu di-join, jadi hasil akhirnya
+  // tidak pernah berawalan/berakhiran spasi.
+  const activeLinkClassName = [
+    ...linkClassName.split(/\s+/).filter((t) => t !== "" && t !== "text-muted"),
+    "font-semibold",
+    "text-gold-deep",
+  ].join(" ");
   return (
     <>
       {items.map((item, i) => (

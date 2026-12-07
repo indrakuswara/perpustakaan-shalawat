@@ -427,11 +427,13 @@ test.describe.serial("toc scroll-spy long list", () => {
       expect(overflow!.scrollHeight).toBeGreaterThan(overflow!.clientHeight);
     });
     await test.step("Scroll ke section 20: item aktif di-scroll ke dalam <ol>", async () => {
-      // Posisikan section 20 di 10% tinggi viewport: cukup di bawah
-      // viewport top supaya pickActiveId tidak memilih section 19
-      // (top terkecil >= 0 yang terlihat di band yang menang), tapi
-      // di atas band observer (15%-25%) supaya section 19 sudah
-      // keluar dari band dan section 20 satu-satunya yang aktif.
+      // Posisikan section 20 di 10% tinggi viewport: section 19 sudah
+      // sepenuhnya di atas band observer (15%-25%), sementara section
+      // 20 masih memotong band itu. Yang menjamin section 20 yang
+      // terpilih adalah aturan pickActiveId (top terkecil >= 0 di
+      // antara entri yang memotong band): kalaupun section 21 ikut
+      // memotong band, top section 20 tetap lebih kecil, jadi 20
+      // yang menang.
       await page.evaluate((anchor) => {
         const el = document.getElementById(anchor);
         if (!el) return;
@@ -446,14 +448,21 @@ test.describe.serial("toc scroll-spy long list", () => {
       const lateLink = nav.getByRole("link", { name: lateTitle });
       await expect(lateLink).toHaveAttribute("aria-current", "true");
       // Auto-scroll TOC benar-benar menggeser daftarnya (bukan halaman).
-      const olScroll = await page.evaluate(() => {
-        const ol = document.querySelector(
-          'nav[aria-label="Daftar isi"] ol',
-        );
-        return ol ? ol.scrollTop : null;
-      });
-      expect(olScroll).not.toBeNull();
-      expect(olScroll!).toBeGreaterThan(0);
+      // Dipoll, bukan dibaca sekali: auto-scroll adalah useEffect pasif
+      // pada activeId yang jalan asinkron sesudah render yang memasang
+      // aria-current, jadi baca sekali bisa keburu sebelum efeknya
+      // jalan dan scrollTop masih 0 di run lambat.
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              () =>
+                document.querySelector('nav[aria-label="Daftar isi"] ol')
+                  ?.scrollTop ?? null,
+            ),
+          { timeout: 5_000 },
+        )
+        .toBeGreaterThan(0);
       // Halaman tidak bergerak karena auto-scroll TOC.
       await waitForScrollStable(page, scrollYAfterScroll);
       const scrollYAfterSpy = await page.evaluate(() => window.scrollY);
