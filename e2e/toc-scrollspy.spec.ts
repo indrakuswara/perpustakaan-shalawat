@@ -1,4 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   runId,
   testTitle,
@@ -8,6 +10,93 @@ import {
   publishArticle,
   cleanupArticle,
 } from "./helpers";
+
+// Warna gold-deep dari token `--gold-deep` di src/app/globals.css,
+// dikembalikan dalam bentuk rgb seperti getComputedStyle(...).color.
+// Token dibaca dari file (bukan hardcode) supaya tes ikut berubah bila
+// tokennya diganti.
+function goldDeepRgb(): string {
+  const css = readFileSync(
+    join(__dirname, "../src/app/globals.css"),
+    "utf8",
+  );
+  const m = css.match(/--gold-deep:\s*#([0-9a-fA-F]{6})/);
+  if (!m) throw new Error("--gold-deep token not found in globals.css");
+  const n = parseInt(m[1], 16);
+  return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
+}
+
+// Tunggu scrollY stabil di nilai yang diharapkan: sampel dua kali
+// berjarak 400 ms; bila TOC auto-scroll (salah) menggeser window di
+// rentang itu, hasilnya false dan waitForFunction mengulang sampai
+// timeout — jadi tidak bisa false-pass seperti waitForTimeout tetap.
+async function waitForScrollStable(
+  page: Page,
+  expectedY: number,
+): Promise<void> {
+  await page.waitForFunction(
+    (expected) =>
+      new Promise<boolean>((resolve) => {
+        const first = window.scrollY;
+        setTimeout(() => {
+          resolve(first === expected && window.scrollY === expected);
+        }, 400);
+      }),
+    expectedY,
+    { timeout: 10_000 },
+  );
+}
+
+// Kotak tautan aktif vs kotak <ol> TOC desktop; dipakai untuk
+// memastikan tautan aktif terlihat DI DALAM daftar (auto-scroll).
+async function activeLinkBox(page: Page): Promise<{
+  olTop: number;
+  olBottom: number;
+  linkTop: number;
+  linkBottom: number;
+} | null> {
+  return page.evaluate(() => {
+    const ol = document.querySelector('nav[aria-label="Daftar isi"] ol');
+    const a = document.querySelector(
+      'nav[aria-label="Daftar isi"] a[aria-current="true"]',
+    );
+    if (!ol || !a) return null;
+    const o = ol.getBoundingClientRect();
+    const r = a.getBoundingClientRect();
+    return {
+      olTop: o.top,
+      olBottom: o.bottom,
+      linkTop: r.top,
+      linkBottom: r.bottom,
+    };
+  });
+}
+
+// Tambah unit teks ke satu section lalu isi placeholder teksnya.
+// `buttonNth`: indeks tombol "+ Tambah unit" section itu.
+// `firstNth`: indeks placeholder global unit pertama section itu.
+// `count`: jumlah unit yang harus ada di section itu sesudahnya;
+// unit pertama section sudah ada (dari createDraftArticle atau dari
+// "+ Tambah bagian"), sisanya ditambah lewat tombol.
+async function fillTextSection(
+  page: Page,
+  id: string,
+  buttonNth: number,
+  firstNth: number,
+  count: number,
+  tag: string,
+): Promise<void> {
+  const textPlaceholder = page.getByPlaceholder("Teks biasa / keterangan…");
+  const addUnit = page
+    .getByRole("button", { name: "+ Tambah unit" })
+    .nth(buttonNth);
+  for (let k = 0; k < count; k++) {
+    if (k > 0) await addUnit.click();
+    await textPlaceholder
+      .nth(firstNth + k)
+      .fill(`Unit dummy E2E ${id} ${tag}-${k + 1}.`);
+  }
+}
 
 // Scroll-spy TOC (Task 2): TableOfContents memakai IntersectionObserver
 // (band -15%..-75%) + pickActiveId; tautan aktif ditandai
@@ -51,31 +140,6 @@ test.describe.serial("toc scroll-spy", () => {
     }
   });
 
-  // Tambah unit teks ke satu section lalu isi placeholder teksnya.
-  // `buttonNth`: indeks tombol "+ Tambah unit" section itu (0/1).
-  // `firstNth`: indeks placeholder global unit pertama section itu.
-  // `count`: jumlah unit yang harus ada di section itu sesudahnya;
-  // unit pertama section sudah ada (dari createDraftArticle atau dari
-  // "+ Tambah bagian"), sisanya ditambah lewat tombol.
-  async function fillTextSection(
-    page: Page,
-    buttonNth: number,
-    firstNth: number,
-    count: number,
-    tag: string,
-  ): Promise<void> {
-    const textPlaceholder = page.getByPlaceholder("Teks biasa / keterangan…");
-    const addUnit = page
-      .getByRole("button", { name: "+ Tambah unit" })
-      .nth(buttonNth);
-    for (let k = 0; k < count; k++) {
-      if (k > 0) await addUnit.click();
-      await textPlaceholder
-        .nth(firstNth + k)
-        .fill(`Unit dummy E2E ${id} ${tag}-${k + 1}.`);
-    }
-  }
-
   test("desktop: scroll ke section 2 menandai TOC aktif tanpa lompat halaman", async ({
     page,
   }) => {
@@ -93,7 +157,7 @@ test.describe.serial("toc scroll-spy", () => {
       articleId = created.id;
       // Unit 1 section 1 sudah berisi teks dari createDraftArticle;
       // timpa dengan teks dummy bernomor supaya tiap unit satu baris.
-      await fillTextSection(page, 0, 0, unitsPerSection, "S1");
+      await fillTextSection(page, id, 0, 0, unitsPerSection, "S1");
       // Tombol "Tambah bagian" memakai plus full-width (U+FF0B),
       // jadi dicocokkan dengan regex, bukan string persis.
       await page
@@ -102,6 +166,7 @@ test.describe.serial("toc scroll-spy", () => {
       await page.getByLabel("Judul bagian 2").fill(section2Title);
       await fillTextSection(
         page,
+        id,
         1,
         unitsPerSection,
         unitsPerSection,
@@ -152,30 +217,29 @@ test.describe.serial("toc scroll-spy", () => {
       const link1 = nav.getByRole("link", { name: section1Title });
       await expect(link2).toHaveAttribute("aria-current", "true");
       await expect(link1).not.toHaveAttribute("aria-current", "true");
-      // Auto-scroll TOC tidak boleh menggerakkan halaman: beri jeda
-      // supaya efek scrollIntoView({ block: "nearest" }) sempat jalan
-      // bila ia (salah) menggeser window.
-      await page.waitForTimeout(500);
+      // Warna tautan aktif HARUS gold-deep hasil komputasi, bukan cuma
+      // tebal: regresi sebelumnya — `text-muted` menang atas
+      // `text-gold-deep` di stylesheet — lolos dari assertion
+      // aria-current saja. Dipoll, bukan dibaca sekali: tautan punya
+      // kelas `transition`, jadi saat activeId berubah warnanya
+      // beranimasi dari muted ke gold-deep selama ~150 ms dan
+      // getComputedStyle di tengah transisi mengembalikan warna
+      // antara (hasilnya nondeterministik antar run).
+      await expect
+        .poll(
+          () => link2.evaluate((el) => getComputedStyle(el).color),
+          { timeout: 5_000 },
+        )
+        .toBe(goldDeepRgb());
+      // Auto-scroll TOC tidak boleh menggerakkan halaman: polling
+      // stabilitas scrollY (bukan jeda tetap) supaya efek
+      // scrollIntoView({ block: "nearest" }) yang telat di run lambat
+      // tetap tertangkap, bukan false-pass.
+      await waitForScrollStable(page, scrollYAfterScroll);
       const scrollYAfterSpy = await page.evaluate(() => window.scrollY);
       expect(scrollYAfterSpy).toBe(scrollYAfterScroll);
       // Tautan aktif terlihat di dalam wadah <ol> TOC (bukan di luar).
-      const boxes = await page.evaluate(() => {
-        const ol = document.querySelector(
-          'nav[aria-label="Daftar isi"] ol',
-        );
-        const a = document.querySelector(
-          'nav[aria-label="Daftar isi"] a[aria-current="true"]',
-        );
-        if (!ol || !a) return null;
-        const o = ol.getBoundingClientRect();
-        const r = a.getBoundingClientRect();
-        return {
-          olTop: o.top,
-          olBottom: o.bottom,
-          linkTop: r.top,
-          linkBottom: r.bottom,
-        };
-      });
+      const boxes = await activeLinkBox(page);
       expect(boxes).not.toBeNull();
       expect(boxes!.linkTop).toBeGreaterThanOrEqual(boxes!.olTop - 1);
       expect(boxes!.linkBottom).toBeLessThanOrEqual(boxes!.olBottom + 1);
@@ -224,8 +288,183 @@ test.describe.serial("toc scroll-spy", () => {
         `#toc-dropdown-list a[href="#${section1Anchor}"]`,
       );
       await expect(item1).not.toHaveAttribute("aria-current", "true");
+      // Warna tautan aktif di dropdown juga gold-deep (jalur
+      // linkClassName override dropdown ikut mengandung text-muted).
+      // Dipoll seperti di desktop: kelas `transition` membuat warna
+      // beranimasi saat activeId berubah.
+      await expect
+        .poll(
+          () => item2.evaluate((el) => getComputedStyle(el).color),
+          { timeout: 5_000 },
+        )
+        .toBe(goldDeepRgb());
     });
     await test.step("Tidak ada overflow horizontal di 392px", async () => {
+      const r = await page.evaluate(() => ({
+        sw: document.documentElement.scrollWidth,
+        iw: window.innerWidth,
+      }));
+      expect(r.sw).toBe(r.iw);
+    });
+  });
+});
+
+// Daftar panjang (Issue 2): desktop test di atas memakai TOC 2 item,
+// jadi <ol> tidak pernah scroll dan assertion "tautan aktif terlihat
+// di dalam <ol>" trivially true. Blok ini memakai artikel 24 section
+// x 4 unit teks = 96 unit (> 30 -> kind "bagian", 24 item) pada
+// viewport 1280x600: max-h <ol> = calc(100vh-120px) = 480px sedangkan
+// 24 item ~660px, jadi scrollHeight > clientHeight dan jalur
+// max-h + overflow-y-auto + scrollIntoView({ block: "nearest" })
+// benar-benar terlatih — item 20 (~532px dari atas daftar) berada di
+// bawah lipatan 480px sehingga <ol> harus di-scroll untuk
+// menampilkannya. Artikel sementara sendiri + afterAll sendiri,
+// pola yang sama dengan blok di atas.
+test.describe.serial("toc scroll-spy long list", () => {
+  const id = runId();
+  const title = testTitle(id);
+  let slug = slugify(title);
+  let articleId: string | null = null;
+  const sectionCount = 24;
+  const unitsPerSection = 4;
+  // Section akhir yang diuji: cukup jauh supaya <ol> harus di-scroll,
+  // tapi bukan yang terakhir supaya halaman masih bisa menempatkannya
+  // di band observer.
+  const lateSection = 20;
+  const lateTitle = `Bagian Panjang ${lateSection}`;
+  const lateAnchor = `bagian-bagian-panjang-${lateSection}`;
+
+  test.afterAll(async ({ browser }) => {
+    if (!articleId) return;
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    try {
+      await cleanupArticle(page, articleId);
+      await page.goto("/admin/articles");
+      await expect(page).not.toHaveURL(/\/admin\/login/);
+      await expect(page.getByText(title, { exact: true })).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("desktop: TOC panjang auto-scroll ke item aktif tanpa lompat halaman", async ({
+    page,
+  }) => {
+    // Membangun 24 section lewat form admin butuh waktu: 96 fill +
+    // 23 kali "Tambah bagian".
+    test.setTimeout(180_000);
+    test.skip(
+      isProductionTarget,
+      "temp-article pattern; no deterministic multi-section article in production",
+    );
+    test.skip(
+      !process.env.E2E_ADMIN_EMAIL || !process.env.E2E_ADMIN_PASSWORD,
+      "needs admin credentials",
+    );
+    // Viewport pendek (600px): max-h <ol> jadi 480px sehingga item 20
+    // berada di bawah lipatan daftar dan auto-scroll punya kerja.
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await test.step("Buat artikel sementara 24 section x 4 unit teks", async () => {
+      await loginAsAdmin(page);
+      const created = await createDraftArticle(page, title);
+      articleId = created.id;
+      // Section 1 sudah berjudul "Bagian dummy" dari createDraftArticle.
+      await fillTextSection(page, id, 0, 0, unitsPerSection, "L1");
+      for (let s = 2; s <= sectionCount; s++) {
+        await page.getByRole("button", { name: /Tambah bagian/ }).click();
+        await page
+          .getByLabel(`Judul bagian ${s}`)
+          .fill(`Bagian Panjang ${s}`);
+        await fillTextSection(
+          page,
+          id,
+          s - 1,
+          (s - 1) * unitsPerSection,
+          unitsPerSection,
+          `L${s}`,
+        );
+      }
+      await Promise.all([
+        page.waitForResponse(
+          (r) =>
+            r.request().method() === "POST" &&
+            r.url().includes(`/admin/articles/${articleId}`),
+        ),
+        page.getByRole("button", { name: "Simpan perubahan" }).click(),
+      ]);
+      await expect(page.getByText("Perubahan tersimpan.")).toBeVisible();
+    });
+    await test.step("Publish dan temukan slug asli", async () => {
+      await publishArticle(page, articleId!);
+      await expect(
+        page.getByText("Artikel berhasil dipublish."),
+      ).toBeVisible();
+      await page.goto("/shalawat");
+      const card = page
+        .locator('a[href^="/baca/"]')
+        .filter({ has: page.locator("h3", { hasText: title }) })
+        .first();
+      await expect(card).toBeVisible();
+      const href = await card.getAttribute("href");
+      if (href) slug = href.replace("/baca/", "");
+    });
+    await test.step("Buka halaman baca: daftar TOC benar-benar overflow", async () => {
+      await page.goto(`/baca/${slug}`);
+      await expect(page).toHaveURL(`/baca/${slug}`);
+      const nav = page.locator('nav[aria-label="Daftar isi"]');
+      await expect(nav.getByRole("link", { name: lateTitle })).toBeVisible();
+      const overflow = await page.evaluate(() => {
+        const ol = document.querySelector(
+          'nav[aria-label="Daftar isi"] ol',
+        );
+        if (!ol) return null;
+        return { scrollHeight: ol.scrollHeight, clientHeight: ol.clientHeight };
+      });
+      expect(overflow).not.toBeNull();
+      // Tanpa overflow di sini, assertion auto-scroll di bawah
+      // trivially true — tes ini gagal keras bila daftar memendek.
+      expect(overflow!.scrollHeight).toBeGreaterThan(overflow!.clientHeight);
+    });
+    await test.step("Scroll ke section 20: item aktif di-scroll ke dalam <ol>", async () => {
+      // Posisikan section 20 di 10% tinggi viewport: cukup di bawah
+      // viewport top supaya pickActiveId tidak memilih section 19
+      // (top terkecil >= 0 yang terlihat di band yang menang), tapi
+      // di atas band observer (15%-25%) supaya section 19 sudah
+      // keluar dari band dan section 20 satu-satunya yang aktif.
+      await page.evaluate((anchor) => {
+        const el = document.getElementById(anchor);
+        if (!el) return;
+        const top =
+          el.getBoundingClientRect().top +
+          window.scrollY -
+          window.innerHeight * 0.1;
+        window.scrollTo({ top, behavior: "instant" });
+      }, lateAnchor);
+      const scrollYAfterScroll = await page.evaluate(() => window.scrollY);
+      const nav = page.locator('nav[aria-label="Daftar isi"]');
+      const lateLink = nav.getByRole("link", { name: lateTitle });
+      await expect(lateLink).toHaveAttribute("aria-current", "true");
+      // Auto-scroll TOC benar-benar menggeser daftarnya (bukan halaman).
+      const olScroll = await page.evaluate(() => {
+        const ol = document.querySelector(
+          'nav[aria-label="Daftar isi"] ol',
+        );
+        return ol ? ol.scrollTop : null;
+      });
+      expect(olScroll).not.toBeNull();
+      expect(olScroll!).toBeGreaterThan(0);
+      // Halaman tidak bergerak karena auto-scroll TOC.
+      await waitForScrollStable(page, scrollYAfterScroll);
+      const scrollYAfterSpy = await page.evaluate(() => window.scrollY);
+      expect(scrollYAfterSpy).toBe(scrollYAfterScroll);
+      // Tautan aktif terlihat di dalam wadah <ol> TOC (bukan di luar).
+      const boxes = await activeLinkBox(page);
+      expect(boxes).not.toBeNull();
+      expect(boxes!.linkTop).toBeGreaterThanOrEqual(boxes!.olTop - 1);
+      expect(boxes!.linkBottom).toBeLessThanOrEqual(boxes!.olBottom + 1);
+    });
+    await test.step("Tidak ada overflow horizontal di 1280x600", async () => {
       const r = await page.evaluate(() => ({
         sw: document.documentElement.scrollWidth,
         iw: window.innerWidth,

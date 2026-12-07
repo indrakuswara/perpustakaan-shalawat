@@ -13,7 +13,12 @@ export type TocKind = "bait" | "bagian";
 // desktop tidak memakainya); `liClassName`/`linkClassName` menimpa
 // geometri desktop bila pemanggil butuh tampilan lain (dropdown).
 // `activeId` menandai tautan aktif (scroll-spy): tautan itu mendapat
-// aria-current="true" plus font-semibold text-gold-deep.
+// aria-current="true" plus font-semibold text-gold-deep. Warna gold
+// HANYA tercapai bila `text-muted` dari linkClassName dibuang dulu:
+// urutan kelas di JSX tidak menentukan pemenang — di stylesheet
+// Tailwind `.text-muted` muncul sesudah `.text-gold-deep` (urutan
+// @theme di globals.css), sehingga bila keduanya hadir, muted yang
+// menang dan tautan aktif hanya tebal tanpa warna gold.
 export function TocListItems({
   items,
   kind,
@@ -29,6 +34,12 @@ export function TocListItems({
   liClassName?: string;
   linkClassName?: string;
 }) {
+  // Kelas tautan aktif: linkClassName tanpa `text-muted`, supaya
+  // `text-gold-deep` tidak kalah di stylesheet (lihat komentar di atas).
+  const activeLinkClassName = `${linkClassName
+    .replace(/\btext-muted\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim()} font-semibold text-gold-deep`;
   return (
     <>
       {items.map((item, i) => (
@@ -38,9 +49,7 @@ export function TocListItems({
             onClick={onNavigate}
             aria-current={item.id === activeId ? "true" : undefined}
             className={
-              item.id === activeId
-                ? `${linkClassName} font-semibold text-gold-deep`
-                : linkClassName
+              item.id === activeId ? activeLinkClassName : linkClassName
             }
           >
             {kind === "bait" ? (
