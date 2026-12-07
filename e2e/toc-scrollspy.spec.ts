@@ -312,14 +312,14 @@ test.describe.serial("toc scroll-spy", () => {
   // Transisi batas band (Issue 2b): kedua test di atas melompatkan
   // target ke atas viewport sehingga persis SATU entri yang terlihat
   // dan jalur multi-entri tidak pernah terlatih. Di sini section 2
-  // diparkir di 22% vh — masih di dalam band observer (15%-25%) —
+  // diparkir di 23% vh — masih di dalam band observer (15%-25%) —
   // sementara section 1 MASIH memotong band itu (bawahnya = atas
-  // section 2, 22% vh > 15% vh), jadi dua entri terlihat sekaligus
+  // section 2, 23% vh > 15% vh), jadi dua entri terlihat sekaligus
   // dan pemenangnya ditentukan perbandingan top.
   //
   // Kunci pembedanya: section 1 diparkir dulu di 18% vh, jadi top
   // simpanan usangnya (~18% vh) LEBIH KECIL dari top entri section 2
-  // (~22% vh). Kode usang membandingkan top simpanan itu dengan top
+  // (~23% vh). Kode usang membandingkan top simpanan itu dengan top
   // segar section 2 dan memilih section 1 (top terkecil >= 0) — tes
   // ini GAGAL sebelum perbaikan Issue 1. Sesudah perbaikan, top
   // dibaca ulang dari DOM hidup (section 1 sudah jauh negatif) dan
@@ -353,14 +353,14 @@ test.describe.serial("toc scroll-spy", () => {
         "true",
       );
     });
-    await test.step("Parkir section 2 di dalam band (22% vh)", async () => {
+    await test.step("Parkir section 2 di dalam band (23% vh)", async () => {
       await page.evaluate((anchor) => {
         const el = document.getElementById(anchor);
         if (!el) return;
         const top =
           el.getBoundingClientRect().top +
           window.scrollY -
-          window.innerHeight * 0.22;
+          window.innerHeight * 0.23;
         window.scrollTo({ top, behavior: "instant" });
       }, section2Anchor);
       const nav = page.locator('nav[aria-label="Daftar isi"]');
