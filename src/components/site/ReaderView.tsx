@@ -3,7 +3,7 @@ import { sectionAnchorIds } from "@/lib/db-types";
 import { buildTocItems } from "@/lib/toc";
 import { formatUnitForCopy } from "@/lib/unit-copy";
 import { SITE_URL } from "@/lib/site-url";
-import TocDropdown, { TocListItems } from "./TocDropdown";
+import TableOfContents from "./TableOfContents";
 import CopyButton from "./CopyButton";
 import InfoPanel from "./InfoPanel";
 import RelatedArticles from "./RelatedArticles";
@@ -77,21 +77,14 @@ export default function ReaderView({
         className={`grid items-start gap-[26px] ${gridCols}`}
       >
         {showToc && (
-          <div className="-order-1 lg:order-none">
-            <div className="hidden lg:sticky lg:top-5 lg:block">
-              <nav aria-label="Daftar isi">
-                <p className="text-sm font-semibold tracking-wide text-label uppercase">
-                  Daftar isi
-                </p>
-                <ol className="mt-3 space-y-2">
-                  <TocListItems
-                    items={toc.items}
-                    kind={toc.kind === "bagian" ? "bagian" : "bait"}
-                  />
-                </ol>
-              </nav>
-            </div>
-            <TocDropdown
+          // Pembungkus kolom TOC sendiri yang sticky (bukan hanya panel
+          // di dalamnya): grid memakai items-start sehingga item grid
+          // ini setinggi kontennya (~80px) dan panel sticky di
+          // dalamnya tidak pernah menempel — scroll-spy + auto-scroll
+          // TOC malah menggeser halaman. Pembungkus sebagai grid item
+          // menempel dalam grid container yang setinggi baris penuh.
+          <div className="-order-1 sticky top-0 lg:order-none lg:top-5">
+            <TableOfContents
               items={toc.items}
               kind={toc.kind === "bagian" ? "bagian" : "bait"}
             />

@@ -12,16 +12,20 @@ export type TocKind = "bait" | "bagian";
 // `onNavigate` menutup dropdown mobile sesudah tautan diklik (panel
 // desktop tidak memakainya); `liClassName`/`linkClassName` menimpa
 // geometri desktop bila pemanggil butuh tampilan lain (dropdown).
+// `activeId` menandai tautan aktif (scroll-spy): tautan itu mendapat
+// aria-current="true" plus font-semibold text-gold-deep.
 export function TocListItems({
   items,
   kind,
   onNavigate,
+  activeId,
   liClassName = "text-sm",
   linkClassName = "text-muted transition hover:text-ink",
 }: {
   items: TocItem[];
   kind: TocKind;
   onNavigate?: () => void;
+  activeId?: string | null;
   liClassName?: string;
   linkClassName?: string;
 }) {
@@ -32,7 +36,12 @@ export function TocListItems({
           <a
             href={`#${item.id}`}
             onClick={onNavigate}
-            className={linkClassName}
+            aria-current={item.id === activeId ? "true" : undefined}
+            className={
+              item.id === activeId
+                ? `${linkClassName} font-semibold text-gold-deep`
+                : linkClassName
+            }
           >
             {kind === "bait" ? (
               <>
@@ -56,13 +65,19 @@ export function TocListItems({
 // Dropdown Daftar Isi mobile (spec 8.8): daftar yang sama dengan panel
 // desktop, sticky top-0 di halaman baca (headernya statis), hanya tampil
 // di bawah lg. Disembunyikan bersama panel bila hanya ada 1 item atau
-// kurang (juga dijaga pemanggil, ReaderView).
+// kurang (juga dijaga pemanggil, ReaderView). `activeLabel` menampilkan
+// judul bagian/bait aktif di tombol (scroll-spy); `activeId` menyorot
+// item aktif di dalam daftar yang terbuka.
 export default function TocDropdown({
   items,
   kind,
+  activeId,
+  activeLabel,
 }: {
   items: TocItem[];
   kind: TocKind;
+  activeId?: string | null;
+  activeLabel?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   if (items.length <= 1) return null;
@@ -78,8 +93,10 @@ export default function TocDropdown({
           onClick={() => setOpen((v) => !v)}
           className="flex w-full items-center justify-between px-4 py-3 text-sm font-medium text-ink"
         >
-          Daftar isi
-          <span aria-hidden className="text-muted">
+          <span className="min-w-0 truncate">
+            {activeLabel ? `Daftar isi: ${activeLabel}` : "Daftar isi"}
+          </span>
+          <span aria-hidden className="shrink-0 text-muted">
             {open ? "▴" : "▾"}
           </span>
         </button>
@@ -91,6 +108,7 @@ export default function TocDropdown({
             <TocListItems
               items={items}
               kind={kind}
+              activeId={activeId}
               onNavigate={() => setOpen(false)}
               liClassName=""
               linkClassName="block py-2 text-sm text-muted transition hover:text-ink"
