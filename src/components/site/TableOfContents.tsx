@@ -8,8 +8,9 @@ import TocDropdown, { TocListItems, type TocKind } from "./TocDropdown";
 // Daftar isi mengambang dengan scroll-spy (spec 11.2, Task 2):
 // satu IntersectionObserver dengan band rootMargin "-15% 0px -75% 0px"
 // mengamati tiap target section/bait; id aktif dipilih pickActiveId
-// (Task 1, murni, tanpa DOM). Panel desktop dan dropdown mobile
-// memakai state aktif yang sama.
+// (Task 1, murni, tanpa DOM). Top yang dibandingkan adalah top hidup
+// (dibaca ulang dari DOM di tiap callback, bukan top waktu entri).
+// Panel desktop dan dropdown mobile memakai state aktif yang sama.
 export default function TableOfContents({
   items,
   kind,
@@ -30,6 +31,21 @@ export default function TableOfContents({
             visible.set(entry.target.id, entry.boundingClientRect.top);
           } else {
             visible.delete(entry.target.id);
+          }
+        }
+        // Top simpanan bisa usang: observer threshold 0 hanya menembak
+        // saat target masuk/keluar band, bukan selama target bergeser
+        // di dalam band — di batas section, top simpanan section lama
+        // (waktu masuk band) seri dengan top section baru dan section
+        // lama yang menang. Sebelum memilih id aktif, baca ulang top
+        // semua id yang masih terlihat dari DOM hidup; id yang
+        // elemennya sudah tidak ada dibuang.
+        for (const id of [...visible.keys()]) {
+          const el = document.getElementById(id);
+          if (el) {
+            visible.set(id, el.getBoundingClientRect().top);
+          } else {
+            visible.delete(id);
           }
         }
         setActiveId(
@@ -61,7 +77,7 @@ export default function TableOfContents({
 
   return (
     <>
-      <div className="hidden lg:sticky lg:top-5 lg:block">
+      <div className="hidden lg:block">
         <nav aria-label="Daftar isi">
           <p className="text-sm font-semibold tracking-wide text-label uppercase">
             Daftar isi

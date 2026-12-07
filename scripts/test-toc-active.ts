@@ -75,5 +75,19 @@ ok(
   ),
 );
 
+ok(
+  "tie on top, both negative -> earliest in itemIds wins",
+  eq(
+    pickActiveId(
+      [
+        { id: "bait-2", top: -30 },
+        { id: "bait-1", top: -30 },
+      ],
+      ["bait-1", "bait-2"],
+    ),
+    "bait-1",
+  ),
+);
+
 console.log(`\n${passed} lulus, ${failed} gagal`);
 process.exit(failed ? 1 : 0);

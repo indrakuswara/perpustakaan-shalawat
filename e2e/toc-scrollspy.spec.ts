@@ -9,6 +9,7 @@ import {
   createDraftArticle,
   publishArticle,
   cleanupArticle,
+  fillUnitLayers,
 } from "./helpers";
 
 // Warna gold-deep dari token `--gold-deep` di src/app/globals.css,
@@ -307,6 +308,68 @@ test.describe.serial("toc scroll-spy", () => {
       expect(r.sw).toBe(r.iw);
     });
   });
+
+  // Transisi batas band (Issue 2b): kedua test di atas melompatkan
+  // target ke atas viewport sehingga persis SATU entri yang terlihat
+  // dan jalur multi-entri tidak pernah terlatih. Di sini section 2
+  // diparkir di 22% vh — masih di dalam band observer (15%-25%) —
+  // sementara section 1 MASIH memotong band itu (bawahnya = atas
+  // section 2, 22% vh > 15% vh), jadi dua entri terlihat sekaligus
+  // dan pemenangnya ditentukan perbandingan top.
+  //
+  // Kunci pembedanya: section 1 diparkir dulu di 18% vh, jadi top
+  // simpanan usangnya (~18% vh) LEBIH KECIL dari top entri section 2
+  // (~22% vh). Kode usang membandingkan top simpanan itu dengan top
+  // segar section 2 dan memilih section 1 (top terkecil >= 0) — tes
+  // ini GAGAL sebelum perbaikan Issue 1. Sesudah perbaikan, top
+  // dibaca ulang dari DOM hidup (section 1 sudah jauh negatif) dan
+  // section 2 yang menang.
+  test("desktop: transisi batas band memilih section baru", async ({
+    page,
+  }) => {
+    test.skip(
+      isProductionTarget,
+      "temp-article pattern; no deterministic multi-section article in production",
+    );
+    test.skip(!articleId, "no test article was created");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await test.step("Buka halaman baca artikel sementara", async () => {
+      await page.goto(`/baca/${slug}`);
+      await expect(page).toHaveURL(`/baca/${slug}`);
+    });
+    await test.step("Parkir section 1 di dalam band (18% vh)", async () => {
+      await page.evaluate((anchor) => {
+        const el = document.getElementById(anchor);
+        if (!el) return;
+        const top =
+          el.getBoundingClientRect().top +
+          window.scrollY -
+          window.innerHeight * 0.18;
+        window.scrollTo({ top, behavior: "instant" });
+      }, section1Anchor);
+      const nav = page.locator('nav[aria-label="Daftar isi"]');
+      await expect(nav.getByRole("link", { name: section1Title })).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+    });
+    await test.step("Parkir section 2 di dalam band (22% vh)", async () => {
+      await page.evaluate((anchor) => {
+        const el = document.getElementById(anchor);
+        if (!el) return;
+        const top =
+          el.getBoundingClientRect().top +
+          window.scrollY -
+          window.innerHeight * 0.22;
+        window.scrollTo({ top, behavior: "instant" });
+      }, section2Anchor);
+      const nav = page.locator('nav[aria-label="Daftar isi"]');
+      const link2 = nav.getByRole("link", { name: section2Title });
+      const link1 = nav.getByRole("link", { name: section1Title });
+      await expect(link2).toHaveAttribute("aria-current", "true");
+      await expect(link1).not.toHaveAttribute("aria-current", "true");
+    });
+  });
 });
 
 // Daftar panjang (Issue 2): desktop test di atas memakai TOC 2 item,
@@ -474,6 +537,158 @@ test.describe.serial("toc scroll-spy long list", () => {
       expect(boxes!.linkBottom).toBeLessThanOrEqual(boxes!.olBottom + 1);
     });
     await test.step("Tidak ada overflow horizontal di 1280x600", async () => {
+      const r = await page.evaluate(() => ({
+        sw: document.documentElement.scrollWidth,
+        iw: window.innerWidth,
+      }));
+      expect(r.sw).toBe(r.iw);
+    });
+  });
+});
+
+// Scroll-spy kind "bait" (Issue 2a): test-test di atas semuanya kind
+// "bagian" (> 30 unit); kind "bait" (<= 30 unit, targetnya kartu
+// <article> bernomor) tidak punya cakupan e2e sama sekali. Blok ini
+// membuat satu artikel sementara 1 section x 10 unit Arab (10 unit
+// total <= 30 -> kind "bait", 10 item), lalu men-scroll ke Bait 6 di
+// tengah — cukup jauh dari ujung supaya scrollIntoView benar-benar
+// menempatkannya di atas viewport — dan mengassert tautan Bait 6 yang
+// aktif di desktop serta tombol mobile yang menampilkan "Bait 6".
+// Pola pembuatan artikel mengikuti "reading page has 3 columns and
+// bait TOC" di redesign.spec.ts (fillUnitLayers per unit); cleanup +
+// verifikasi di afterAll mengikuti pola yang sama dengan blok di atas.
+test.describe.serial("toc scroll-spy bait kind", () => {
+  const id = runId();
+  const title = testTitle(id);
+  let slug = slugify(title);
+  let articleId: string | null = null;
+  const baitCount = 10;
+  const targetBait = 6;
+  const targetAnchor = `bait-${targetBait}`;
+  const targetLabel = `Bait ${targetBait}`;
+  const arabPhrases = [
+    "صَلَّى اللهُ عَلَى مُحَمَّدٍ",
+    "وَالْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ",
+    "سُبْحَانَ اللهِ وَبِحَمْدِهِ",
+    "لَا إِلَهَ إِلَّا اللهُ",
+    "اللهُ أَكْبَرُ",
+    "أَسْتَغْفِرُ اللهَ",
+    "الْحَمْدُ لِلَّهِ",
+    "سُبْحَانَ اللهِ",
+    "مَا شَاءَ اللهُ",
+    "بِسْمِ اللهِ الرَّحْمَنِ الرَّحِيمِ",
+  ];
+
+  test.afterAll(async ({ browser }) => {
+    if (!articleId) return;
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    try {
+      await cleanupArticle(page, articleId);
+      await page.goto("/admin/articles");
+      await expect(page).not.toHaveURL(/\/admin\/login/);
+      await expect(page.getByText(title, { exact: true })).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("desktop + mobile: scroll ke Bait 6 menandai TOC bait aktif", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    test.skip(
+      isProductionTarget,
+      "temp-article pattern; no deterministic bait article in production",
+    );
+    test.skip(
+      !process.env.E2E_ADMIN_EMAIL || !process.env.E2E_ADMIN_PASSWORD,
+      "needs admin credentials",
+    );
+    await test.step("Buat artikel sementara 10 unit Arab (kind bait)", async () => {
+      await loginAsAdmin(page);
+      const created = await createDraftArticle(page, title);
+      articleId = created.id;
+      // Unit 1 sudah berisi teks biasa dari createDraftArticle;
+      // lengkapi keempat lapisnya supaya jadi unit Arab, lalu tambah
+      // 9 unit Arab lagi lewat "+ Tambah unit".
+      for (let n = 0; n < baitCount; n++) {
+        if (n > 0) {
+          await page
+            .getByRole("button", { name: "+ Tambah unit" })
+            .click();
+        }
+        await fillUnitLayers(page, n, {
+          arab: arabPhrases[n],
+          latin: `Latin dummy E2E ${id} bait ${n + 1}`,
+          translation: `Terjemahan dummy E2E ${id} bait ${n + 1}`,
+          english: `English dummy E2E ${id} bait ${n + 1}`,
+        });
+      }
+      await Promise.all([
+        page.waitForResponse(
+          (r) =>
+            r.request().method() === "POST" &&
+            r.url().includes(`/admin/articles/${articleId}`),
+        ),
+        page.getByRole("button", { name: "Simpan perubahan" }).click(),
+      ]);
+      await expect(page.getByText("Perubahan tersimpan.")).toBeVisible();
+    });
+    await test.step("Publish dan temukan slug asli", async () => {
+      await publishArticle(page, articleId!);
+      await expect(
+        page.getByText("Artikel berhasil dipublish."),
+      ).toBeVisible();
+      await page.goto("/shalawat");
+      const card = page
+        .locator('a[href^="/baca/"]')
+        .filter({ has: page.locator("h3", { hasText: title }) })
+        .first();
+      await expect(card).toBeVisible();
+      const href = await card.getAttribute("href");
+      if (href) slug = href.replace("/baca/", "");
+    });
+    await test.step("Buka halaman baca: TOC kind bait berisi 10 tautan", async () => {
+      await page.goto(`/baca/${slug}`);
+      await expect(page).toHaveURL(`/baca/${slug}`);
+      const nav = page.locator('nav[aria-label="Daftar isi"]');
+      // `exact: true`: "Bait 1" tanpa itu juga cocok dengan "Bait 10".
+      await expect(
+        nav.getByRole("link", { name: "Bait 1", exact: true }),
+      ).toBeVisible();
+      await expect(
+        nav.getByRole("link", { name: `Bait ${baitCount}`, exact: true }),
+      ).toBeVisible();
+      await expect(page.locator(`#${targetAnchor}`)).toBeVisible();
+    });
+    await test.step("Scroll ke Bait 6: hanya tautannya yang aktif", async () => {
+      await page.evaluate((anchor) => {
+        document.getElementById(anchor)?.scrollIntoView({ behavior: "instant" });
+      }, targetAnchor);
+      const nav = page.locator('nav[aria-label="Daftar isi"]');
+      const link6 = nav.getByRole("link", { name: targetLabel, exact: true });
+      await expect(link6).toHaveAttribute("aria-current", "true");
+      await expect(
+        nav.getByRole("link", { name: "Bait 5", exact: true }),
+      ).not.toHaveAttribute("aria-current", "true");
+      await expect(
+        nav.getByRole("link", { name: "Bait 7", exact: true }),
+      ).not.toHaveAttribute("aria-current", "true");
+    });
+    await test.step("Mobile 392px: tombol menampilkan Bait 6", async () => {
+      await page.setViewportSize({ width: 392, height: 800 });
+      await page.goto(`/baca/${slug}`);
+      await expect(page).toHaveURL(`/baca/${slug}`);
+      await page.evaluate((anchor) => {
+        document.getElementById(anchor)?.scrollIntoView({ behavior: "instant" });
+      }, targetAnchor);
+      const button = page.getByRole("button", {
+        name: "Daftar isi artikel",
+      });
+      await expect(button).toContainText(targetLabel);
+    });
+    await test.step("Tidak ada overflow horizontal di 392px", async () => {
       const r = await page.evaluate(() => ({
         sw: document.documentElement.scrollWidth,
         iw: window.innerWidth,
